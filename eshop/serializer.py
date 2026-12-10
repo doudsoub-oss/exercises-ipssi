@@ -26,6 +26,13 @@ class ProductIn(BaseModel):
     category: Category
 
 
+class PurchaseIn(BaseModel):
+    """Body of POST /products/buy: the product's name (any case) and the number of items bought."""
+
+    name: str = Field(min_length=1)
+    stock: int = Field(gt=0)
+
+
 class ProductOut(ProductIn):
     """A product as the API returns it: the input fields plus those the database sets."""
 

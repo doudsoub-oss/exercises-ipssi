@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# eShop terminal frontend: list, view, create, update and delete the products
-# of the eShop API.
+# eShop terminal frontend: list, view, buy, create, update and delete the
+# products of the eShop API.
 #
 #   ./frontend.sh    ↑/↓ or j/k move · Enter select · q or Esc back
 #
@@ -18,15 +18,15 @@ HOST=${ESHOP_HOST:-127.0.0.1} PORT=${ESHOP_PORT:-8000}
 BASE=http://$HOST:$PORT API=http://$HOST:$PORT/products
 TMP=$(mktemp -d)
 SERVER_PID="" UI=0 ONLINE=0 MSG="" ERR="" KEY="" PICK=0 CODE="" BODY="" PRODUCTS="[]" STATS=""
-SEL_ID="" SEL_NAME="" F=() CATEGORIES=() CARD=52
+SEL_ID="" SEL_NAME="" SEL_STOCK=0 F=() CATEGORIES=() CARD=52
 declare -A CAT_COLOR
 
 B=$'\e[1m' D=$'\e[2m' R=$'\e[0m' INV=$'\e[7m'
 RED=$'\e[38;5;203m' GREEN=$'\e[38;5;114m' YELLOW=$'\e[38;5;221m' ACCENT=$'\e[38;5;213m'
 SPIN=⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏
 
-MENU=("≡  List products" "◉  View a product" "✚  Create a product" "✎  Update a product"
-      "✖  Delete a product" "✦  Add sample products" "↩  Quit")
+MENU=("≡  List products" "◉  View a product" "➤  Buy a product" "✚  Create a product"
+      "✎  Update a product" "✖  Delete a product" "✦  Add sample products" "↩  Quit")
 SAMPLES=(  # name|description|price|stock|category
   'Mechanical keyboard|Hot-swappable switches, RGB backlight|89.90|25|Electronics'
   'Noise-cancelling headphones|30 h battery, USB-C charging|199.00|12|Electronics'
@@ -177,16 +177,24 @@ choose() {
 
 # pick_product TITLE: choose a product from the list; sets SEL_ID and SEL_NAME.
 pick_product() {
-  local id name cat price stock rest ids=() names=() labels=()
+  local id name cat price stock rest ids=() names=() stocks=() labels=()
   refresh || { fail; return 1; }
   while IFS=$'\x1f' read -r id name cat price stock rest; do
-    ids+=("$id") names+=("$name")
+    ids+=("$id") names+=("$name") stocks+=("$stock")
     labels+=("#$(fit "$id" 4) $(fit "$name" 26) $(fit "$cat" 12) $(right "$(money "$price")" 12)  ×$stock")
   done < <(rows <<<"$PRODUCTS")
   (( ${#ids[@]} )) || { MSG="${YELLOW}No products yet: create one, or add the samples"; return 1; }
   PICK=0
   choose "$1" "${labels[@]}" || return 1
-  SEL_ID=${ids[PICK]} SEL_NAME=${names[PICK]}
+  SEL_ID=${ids[PICK]} SEL_NAME=${names[PICK]} SEL_STOCK=${stocks[PICK]}
+}
+
+# Print ERR, the API's refusal of the last input, one message per line.
+show_errors() {
+  local line
+  [[ -n $ERR ]] || return 0
+  while IFS= read -r line; do printf '  %s✖ %s%s\n' "$RED" "$line" "$R"; done <<<"$ERR"
+  printf '\n'
 }
 
 # --------------------------------------------------------------------------- #
@@ -227,13 +235,10 @@ pick_category() {
 # form TITLE NAME DESCRIPTION PRICE STOCK CATEGORY: edit the fields, starting
 # from the values given; sets F. Fails if the name is left empty (cancel).
 form() {
-  local ok=0 line
+  local ok=0
   header
   printf '  %s%s%s   %sEnter: next field · empty name: cancel%s\n\n' "$B" "$1" "$R" "$D" "$R"
-  if [[ -n $ERR ]]; then
-    while IFS= read -r line; do printf '  %s✖ %s%s\n' "$RED" "$line" "$R"; done <<<"$ERR"
-    printf '\n'
-  fi
+  show_errors
   F=()
   printf '\e[?25h\e[?7h'  # show the cursor, let long input wrap
   { ask Name "$2" && ask Description "$3" && ask "Price (€)" "$4" && ask Stock "$5"; } || ok=1
@@ -337,6 +342,30 @@ delete_product() {
   if api DELETE "/$SEL_ID/delete"; then MSG="$GREEN✔ Deleted #$SEL_ID $SEL_NAME"; else fail; fi
 }
 
+# Pick a product, then ask how many to buy until the API accepts (an empty
+# quantity cancels). The API finds the product by its name.
+buy_product() {
+  local qty=1 prompt="  $(fit Quantity 12) "$'\001'"$ACCENT"$'\002'"›"$'\001'"$R"$'\002'" "
+  pick_product "➤  Buy which product?" || return
+  ERR=""
+  while :; do
+    header
+    printf '  %s➤  Buy %s%s   %s%s%s in stock%s · empty quantity: cancel%s\n\n' "$B" "$SEL_NAME" "$R" \
+      "$(stock_color "$SEL_STOCK")" "$SEL_STOCK" "$R" "$D" "$R"
+    show_errors
+    printf '\e[?25h'
+    IFS= read -e -r -i "$qty" -p "$prompt" qty || qty=""
+    printf '\e[?25l'
+    [[ -n $qty ]] || break
+    if api POST /buy "$(jq -nc --arg name "$SEL_NAME" --arg stock "$qty" '{name: $name, stock: $stock}')"; then
+      MSG="$GREEN✔ Bought $qty × $(jq -r '"\(.name) (#\(.id)) · \(.stock) left"' <<<"$BODY")"
+      return
+    fi
+    ERR=$(api_error $'\n')
+  done
+  MSG="${D}Cancelled"
+}
+
 add_samples() {
   local n=${#SAMPLES[@]} i=0 ok=0 new=0 filled name desc price stock cat errors=""
   header
@@ -419,11 +448,12 @@ main() {
     case $choice in
       0) list_products ;;
       1) view_product ;;
-      2) submit "✚  New product" POST /new "" "" "" 0 "" ;;
-      3) update_product ;;
-      4) delete_product ;;
-      5) add_samples ;;
-      6) break ;;
+      2) buy_product ;;
+      3) submit "✚  New product" POST /new "" "" "" 0 "" ;;
+      4) update_product ;;
+      5) delete_product ;;
+      6) add_samples ;;
+      7) break ;;
     esac
   done
 }

@@ -2,7 +2,7 @@ from fastapi import APIRouter, Response
 
 from controller import ProductController
 from db import DB
-from serializer import ProductIn, ProductOut
+from serializer import ProductIn, ProductOut, PurchaseIn
 
 router = APIRouter()
 router.prefix = "/products"
@@ -25,6 +25,11 @@ def create_product(product: ProductIn, db: DB, response: Response):
     if not created:
         response.status_code = 200  # existing product, only its stock went up
     return result
+
+@router.post("/buy", response_model=ProductOut,
+             responses={404: {"description": "No product with this name"}, 409: {"description": "Not enough stock"}})
+def buy_product(purchase: PurchaseIn, db: DB):
+    return ProductController.buy_product(db, purchase.name, purchase.stock)
 
 @router.get("/{product_id}", response_model=ProductOut)
 def get_product(product_id: int, db: DB):
