@@ -257,6 +257,9 @@ submit() {
   while form "$title" "${values[@]}"; do
     if api "$method" "$path" "$(to_json)"; then
       MSG="$GREEN✔ $verb #$(jq -r .id <<<"$BODY") ${F[0]}"
+      # POST answers 200 instead of 201 when the name existed: stock was added.
+      [[ $method == POST && $CODE == 200 ]] &&
+        MSG="$GREEN✔ $(jq -r '"#\(.id) \(.name) already existed"' <<<"$BODY"): +${F[3]} in stock, now $(jq -r .stock <<<"$BODY")"
       return
     fi
     ERR=$(api_error $'\n') values=("${F[@]}")
@@ -335,21 +338,21 @@ delete_product() {
 }
 
 add_samples() {
-  local n=${#SAMPLES[@]} i=0 ok=0 filled name desc price stock cat errors=""
+  local n=${#SAMPLES[@]} i=0 ok=0 new=0 filled name desc price stock cat errors=""
   header
   printf '  %s✦  Adding %d sample products%s\n\n' "$B" "$n" "$R"
   for (( i = 1; i <= n; i++ )); do
     IFS='|' read -r name desc price stock cat <<<"${SAMPLES[i-1]}"
     F=("$name" "$desc" "$price" "$stock" "$cat")
-    if QUIET=1 api POST /new "$(to_json)"; then (( ok++ )); else errors+="  $RED✖ $name: $(api_error)$R"$'\n'; fi
+    if QUIET=1 api POST /new "$(to_json)"; then (( ok++, new += CODE == 201 )); else errors+="  $RED✖ $name: $(api_error)$R"$'\n'; fi
     filled=$(( i * 30 / n ))
     printf '\r  %s%s%s%s%s  %d/%d  %s%s%s\e[K' "$ACCENT" "$(rep █ $filled)" "$D" \
       "$(rep ░ $(( 30 - filled )))" "$R" "$i" "$n" "$D" "$name" "$R"
     sleep 0.08  # long enough to see the bar move
   done
   printf '\n\n%s' "$errors"
-  if (( ok == n )); then MSG="$GREEN✦ Added the $n sample products"
-  else MSG="$YELLOW✦ Added $ok of the $n sample products"; pause; fi
+  MSG="✦ Sample products: $new new, $(( ok - new )) restocked"
+  if (( ok == n )); then MSG=$GREEN$MSG; else MSG="$YELLOW$MSG, $(( n - ok )) failed"; pause; fi
 }
 
 # --------------------------------------------------------------------------- #

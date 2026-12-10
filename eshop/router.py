@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 
 from controller import ProductController
 from db import DB
@@ -20,8 +20,11 @@ def get_products(db: DB):
     return ProductController.get_products(db)
 
 @router.post("/new", response_model=ProductOut, status_code=201)
-def create_product(product: ProductIn, db: DB):
-    return ProductController.create_product(db, product)
+def create_product(product: ProductIn, db: DB, response: Response):
+    result, created = ProductController.create_product(db, product)
+    if not created:
+        response.status_code = 200  # existing product, only its stock went up
+    return result
 
 @router.get("/{product_id}", response_model=ProductOut)
 def get_product(product_id: int, db: DB):
