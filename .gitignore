@@ -3,4 +3,5 @@
 *.db.partial
 .venv
 __pycache__/
+eshop-example
 
